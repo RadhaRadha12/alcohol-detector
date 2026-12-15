@@ -36,7 +36,7 @@ These are recommendations from the simulation, not tested on hardware.
 3. **Ask for a longer blow (≥ 10 s) or detect breath flow**, because the sensor needs time to respond and a weak 5 s blow is missed.
 4. **Keep the warm-up lockout** (≥ 2 min): a cold sensor reads high right after power-on.
 5. **Check the load resistor on the MQ-3 module.** The sim uses the datasheet's 200 kΩ. If a ready-made module is used, read the code on its load resistor: with 1 kΩ (marked `102`), the reading at the limit is 0 ADC counts instead of about 42, because the sensor's resistance is in the megohms. Replace it with 200–470 kΩ.
-6. **Use the Arduino's 1.1 V internal reference** (`analogReference(INTERNAL)` on an Uno or Nano). The signal never goes above about 0.4 V in these tests, so this gives about 4.5× finer steps (the limit becomes about 150 counts instead of 35). Do it only once the load resistor is fixed, and keep the warm-up lockout, because a cold sensor reads above 1.1 V.
+6. **Use the Arduino's 1.1 V internal reference** (`analogReference(INTERNAL)` on an Uno or Nano). The signal never goes above about 0.4 V in these tests, so this gives about 4.5× finer steps (the limit becomes about 150 counts instead of 35). Do it only once the load resistor is fixed, and keep the warm-up lockout: readings above 1.1 V simply show as 1023, which is fine for an alarm.
 
 ## Run it
 
