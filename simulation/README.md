@@ -2,7 +2,12 @@
 
 > **Added in December 2026.** This is a simulation write-up of an Arduino + MQ-3 alcohol detector. The original project files were not kept; nothing here is a copy of them, and the numbers are not measured data.
 
-`alcohol_detector_sim.m` simulates the sensor and the alarm logic:
+There are two versions of the same model, and they give the same results:
+
+- `alcohol_detector_sim.m`: a plain MATLAB script.
+- `simulink/alcohol_model.slx`: a **Simulink model** with one block per part of the circuit (see [Simulink model](#simulink-model) below).
+
+Both use the same values (`alcohol_params.m`) and the same alarm logic (`alcohol_logic.m`). They simulate the sensor and the alarm logic:
 
 - **MQ-3 sensor:** resistance falls with alcohol concentration (power-law fit to the datasheet curve), read through a 200 kΩ load resistor as a voltage on the Arduino's 10-bit ADC. Includes the sensor's slow response (≈4 s rise, ≈25 s recovery), a heater warm-up period after power-on, and noise.
 - **Breath tests:** a sober person, a person clearly over the limit, and a person just over the limit blowing weakly.
@@ -20,7 +25,7 @@ No schematic or code from the original build survives. The circuit is the standa
 | Supply / heater | 5 V | `Vc` | datasheet |
 | Arduino ADC | 10-bit, 5 V | `adcN` | Arduino Uno/Nano |
 | Response and recovery times | ~4 s / ~25 s | `mq.tauUp`, `mq.tauDn` | assumed |
-| Buzzer + relay | latched alarm until reset | `latched` | design choice |
+| Buzzer + relay | latched alarm until reset | `alcohol_logic.m` | design choice (no original sketch) |
 
 ## Design changes suggested by the simulation
 
@@ -30,14 +35,19 @@ These are recommendations from the simulation, not tested on hardware.
 2. **Use the top of the datasheet's load-resistor range (470 kΩ)** to roughly double the signal at the limit, from ~35 to ~75 ADC counts.
 3. **Ask for a longer blow (≥ 10 s) or detect breath flow**, because the sensor needs time to respond and a weak 5 s blow is missed.
 4. **Keep the warm-up lockout** (≥ 2 min): a cold sensor reads high right after power-on.
+5. **Check the load resistor on the MQ-3 module.** The sim uses the datasheet's 200 kΩ. If a ready-made module is used, read the code on its load resistor: with 1 kΩ (marked `102`), the reading at the limit is 0 ADC counts instead of about 42, because the sensor's resistance is in the megohms. Replace it with 200–470 kΩ.
+6. **Use the Arduino's 1.1 V internal reference** (`analogReference(INTERNAL)` on an Uno or Nano). The signal never goes above about 0.4 V in these tests, so this gives about 4.5× finer steps (the limit becomes about 150 counts instead of 35). Do it only once the load resistor is fixed, and keep the warm-up lockout, because a cold sensor reads above 1.1 V.
 
 ## Run it
 
 ```matlab
-alcohol_detector_sim
+alcohol_detector_sim         % script version, plain MATLAB
+cd simulink
+build_alcohol_model          % builds and saves alcohol_model.slx (already in the repo)
+run_alcohol_model            % runs the Simulink model and saves its plots
 ```
 
-Plain MATLAB, no toolboxes needed. Tested on MATLAB R2025b. Plots are saved to `results/`.
+The script needs plain MATLAB only; the Simulink model needs Simulink. Tested on MATLAB R2025b. Plots are saved to `results/` and `simulink/results/`.
 
 ## Results
 
@@ -55,6 +65,25 @@ Plain MATLAB, no toolboxes needed. Tested on MATLAB R2025b. Plots are saved to `
 ![Test sequence](results/alcohol_test_sequence.png)
 
 ![Sensitivity](results/alcohol_sensitivity.png)
+
+## Simulink model
+
+![Simulink model](simulink/results/alcohol_simulink_model.png)
+
+| Block | What it is in the circuit |
+|---|---|
+| Breath tests | the three 5 s blows: sober, over the limit, weak blow just over |
+| Gas reaching sensing layer (MATLAB Function) + `Ce` integrator | the alcohol reaching the MQ-3's sensing layer: fast rise, slow recovery |
+| MQ-3 sensing layer Rs | sensor resistance from the datasheet curve, with heater warm-up drift |
+| RL divider (AOUT) | the load resistor: `Vout = Vc·RL/(Rs + RL)` |
+| ADC counts per volt, ADC noise, 10-bit ADC, 0-1023 range, analogRead A0 | the Arduino's analog input, read every 100 ms |
+| millis(), Reset button | the Arduino's clock and the reset push-button |
+| Arduino alarm logic | warm-up lockout, 1 s above threshold, latch until reset (code in `alcohol_logic.m`) |
+| Buzzer + relay | the outputs |
+
+Results from the Simulink model match the script: sober peak 6 counts (no alarm), 0.40 mg/L peak 66 counts (alarm), weak blow at 0.16 mg/L peak 27 counts (missed); the alarm stays latched until the reset at 7 minutes. The small differences come from the different random noise.
+
+![Simulink results](simulink/results/alcohol_simulink_results.png)
 
 ## Model and equations
 

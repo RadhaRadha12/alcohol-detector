@@ -26,46 +26,12 @@ clearvars -except SHOW_FIGS
 here   = fileparts(mfilename('fullpath'));
 outDir = fullfile(here, 'results');
 if ~exist(outDir, 'dir'), mkdir(outDir); end
-rng(11);
-
-%% 1. Sensor and circuit (assumed)
-% Datasheet (Hanwei MQ-3): RL = 200 kOhm (100-470k), Rs = 1-8 MOhm at
-% 0.4 mg/L, R0 is defined as Rs at 0.4 mg/L, slope Rs(1)/Rs(0.4) <= 0.6.
-mq.R0     = 2e6;           % Rs at 0.4 mg/L alcohol [ohm]; varies 1-8 MOhm between sensors
-mq.b      = -0.67;         % slope of the log-log curve (gives Rs(1)/Rs(0.4) = 0.54)
-mq.A      = 0.4^(-mq.b);   % so that Rs/R0 = 1 exactly at 0.4 mg/L
-mq.clean  = 60;            % Rs/R0 in clean air (datasheet ~60)
-mq.tauUp  = 4;             % response time constant [s]
-mq.tauDn  = 25;            % recovery time constant [s]
-mq.warm   = 90;            % heater warm-up drift time constant [s]
-RL   = 200e3;              % load resistor [ohm]
-Vc   = 5.0;                % supply [V]
-adcN = 1023;
-BrAC_limit = 0.03 / 0.21;  % breath limit [mg/L] ~0.143
-
-Rs_of_C = @(C) mq.R0 * min(mq.clean, mq.A * max(C, 1e-6).^mq.b);
-adc_of_Rs = @(Rs) round(adcN * RL ./ (Rs + RL));
-% Threshold: the peak reading a strong 5 s blow at the legal limit gives,
-% minus a small margin. (The sensor never settles fully in a 5 s blow.)
-dt = 0.1;
-th_adc = peak_adc(BrAC_limit, 0.8, mq, Rs_of_C, adc_of_Rs, dt) - 3;
-
-%% 2. Test sequence (100 ms steps)
-t = (0:dt:600)';  N = numel(t);
-% breath concentration reaching the sensor [mg/L]: 5 s blows
-% (blowing straight at the sensor dilutes breath to about 80 %)
-tests = [ 150  0.00  0.8   % sober
-          290  0.40  0.8   % clearly over the limit (~0.08 % BAC)
-          450  0.16  0.45 ];% just over the limit, weak blow from a distance
-Cin = zeros(N,1);
-for i = 1:size(tests,1)
-    on = t >= tests(i,1) & t < tests(i,1) + 5;
-    Cin(on) = tests(i,2) * tests(i,3);
-end
+%% 1-2. Sensor, circuit, threshold and test sequence (shared with the Simulink model)
+alcohol_params;
 
 %% 3. Simulate sensor + Arduino logic
-Ceff = 0;  adc = zeros(N,1);  alarm = false(N,1);  latched = false;  above = 0;
-reset_t = 420;                                       % user presses reset at 7 min
+clear alcohol_logic                                  % reset the Arduino logic's memory
+Ceff = 0;  adc = zeros(N,1);  alarm = false(N,1);
 for k = 1:N
     tau  = mq.tauUp;  if Cin(k) < Ceff, tau = mq.tauDn; end
     Ceff = Ceff + dt/tau*(Cin(k) - Ceff);
@@ -73,12 +39,7 @@ for k = 1:N
     if t(k) < 30, Rs = Rs * (0.008 + 0.992*t(k)/30); end      % power-on dip: Rs very low at first
     adc(k) = min(adcN, max(0, adc_of_Rs(Rs) + round(1.5*randn)));
     % ---- Arduino loop ----
-    if t(k) > 120                                       % warm-up lockout (2 min)
-        if adc(k) > th_adc, above = above + dt; else, above = 0; end
-        if above >= 1.0, latched = true; end
-    end
-    if abs(t(k) - reset_t) < dt/2, latched = false; end
-    alarm(k) = latched;
+    alarm(k) = alcohol_logic(adc(k), t(k), abs(t(k) - reset_t) < dt/2, P);
 end
 
 %% 4. Detection sweep: peak ADC vs breath alcohol, for strong and weak blows
@@ -86,7 +47,7 @@ Csweep = linspace(0.01, 0.6, 119);
 peak = zeros(numel(Csweep), 2);  dil = [0.8 0.45];
 for d = 1:2
     for i = 1:numel(Csweep)
-        peak(i, d) = peak_adc(Csweep(i), dil(d), mq, Rs_of_C, adc_of_Rs, dt);
+        peak(i, d) = alcohol_peak_adc(Csweep(i), dil(d), mq, Rs_of_C, adc_of_Rs, dt);
     end
 end
 minDet = nan(1,2);
@@ -100,13 +61,17 @@ for i = 1:size(tests,1)
     fprintf('Test at %3.0f s (%.2f mg/L): peak ADC %4d -> %s\n', tests(i,1), tests(i,2), max(adc(w)), ...
         ternary(any(diff([alarm(find(w,1)-1); alarm(w)]) > 0), 'ALARM', 'no alarm'));
 end
-fprintf('Readings above threshold during warm-up (ignored): %d\n', sum(adc(t < 120) > th_adc));
+fprintf('Readings above threshold during warm-up (ignored): %d\n', sum(adc(t < ard.lockout) > th_adc));
+% Load resistor check: a 1 kOhm RL instead of 200 kOhm
+Rs_lim = Rs_of_C(0.8*BrAC_limit);
+fprintf('Reading at the limit with RL = 200 kOhm: %d counts; with RL = 1 kOhm: %d counts\n', ...
+    round(adcN*RL/(Rs_lim + RL)), round(adcN*1e3/(Rs_lim + 1e3)));
 fprintf('Smallest breath level that trips the alarm: %.2f mg/L (strong blow), %.2f mg/L (weak blow)\n', minDet);
 % Sensor-to-sensor spread: same threshold, different R0 (datasheet 1-8 MOhm)
 fprintf('Same threshold on another sensor (strong blow):\n');
 for R0x = [1e6 2e6 4e6 8e6]
     f = @(C) R0x * min(mq.clean, mq.A * max(C, 1e-6).^mq.b);
-    pk = arrayfun(@(c) peak_adc(c, 0.8, mq, f, adc_of_Rs, dt), Csweep);
+    pk = arrayfun(@(c) alcohol_peak_adc(c, 0.8, mq, f, adc_of_Rs, dt), Csweep);
     j = find(pk > th_adc, 1);
     if isempty(j), fprintf('  R0 = %.0f MOhm: never trips below 0.6 mg/L\n', R0x/1e6);
     else, fprintf('  R0 = %.0f MOhm: trips at %.2f mg/L\n', R0x/1e6, Csweep(j)); end
@@ -141,17 +106,6 @@ title('Does a 5 s blow trip the alarm?');
 exportgraphics(f2, fullfile(outDir, 'alcohol_sensitivity.png'), 'Resolution', 150);
 
 %% ---------------------------------------------------------------------
-function pk = peak_adc(C, dil, mq, Rs_of_C, adc_of_Rs, dt)
-% Highest ADC reading during and after a 5 s blow (warm sensor, no noise).
-    Ce = 0; pk = 0;
-    for k = 1:round(20/dt)
-        Ci = C*dil*(k*dt < 5);
-        tau = mq.tauUp; if Ci < Ce, tau = mq.tauDn; end
-        Ce = Ce + dt/tau*(Ci - Ce);
-        pk = max(pk, adc_of_Rs(Rs_of_C(Ce)));
-    end
-end
-
 function out = ternary(c, a, b)
     if c, out = a; else, out = b; end
 end
