@@ -9,6 +9,28 @@
 - **Arduino logic:** ignore readings for 2 minutes while the heater warms up; raise the alarm when the reading stays above the threshold for 1 s; latch the buzzer and cut a relay (for example an ignition lock) until reset.
 - **Limit:** India's drink-driving limit of 30 mg per 100 mL of blood (0.03 % BAC), about 0.14 mg/L in breath.
 
+## Hardware → simulation parameters
+
+No schematic or code from the original build survives. The circuit is the standard one from the MQ-3 datasheet.
+
+| Part | Value | Simulation parameter | Source |
+|---|---|---|---|
+| MQ-3 sensor | R0 = 1–8 MΩ at 0.4 mg/L (2 MΩ used), slope −0.67, clean air ~60×R0 | `mq.R0`, `mq.b`, `mq.clean` | datasheet |
+| Load resistor RL | 200 kΩ (datasheet allows 100–470 kΩ) | `RL` | datasheet |
+| Supply / heater | 5 V | `Vc` | datasheet |
+| Arduino ADC | 10-bit, 5 V | `adcN` | Arduino Uno/Nano |
+| Response and recovery times | ~4 s / ~25 s | `mq.tauUp`, `mq.tauDn` | assumed |
+| Buzzer + relay | latched alarm until reset | `latched` | design choice |
+
+## Design changes suggested by the simulation
+
+These are recommendations from the simulation, not tested on hardware.
+
+1. **Calibrate every unit** with a known alcohol sample and store its own threshold. With the datasheet's 1–8 MΩ spread, one fixed threshold either false-alarms or misses.
+2. **Use the top of the datasheet's load-resistor range (470 kΩ)** to roughly double the signal at the limit, from ~35 to ~75 ADC counts.
+3. **Ask for a longer blow (≥ 10 s) or detect breath flow**, because the sensor needs time to respond and a weak 5 s blow is missed.
+4. **Keep the warm-up lockout** (≥ 2 min): a cold sensor reads high right after power-on.
+
 ## Run it
 
 ```matlab
