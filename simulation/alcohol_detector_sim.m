@@ -29,9 +29,11 @@ if ~exist(outDir, 'dir'), mkdir(outDir); end
 rng(11);
 
 %% 1. Sensor and circuit (assumed)
-mq.R0     = 60e3;          % Rs at 0.4 mg/L alcohol [ohm] (set by calibration)
-mq.A      = 0.40;          % Rs/R0 = A * C^b,  C in mg/L  (fit to datasheet curve)
-mq.b      = -0.67;
+% Datasheet (Hanwei MQ-3): RL = 200 kOhm (100-470k), Rs = 1-8 MOhm at
+% 0.4 mg/L, R0 is defined as Rs at 0.4 mg/L, slope Rs(1)/Rs(0.4) <= 0.6.
+mq.R0     = 2e6;           % Rs at 0.4 mg/L alcohol [ohm]; varies 1-8 MOhm between sensors
+mq.b      = -0.67;         % slope of the log-log curve (gives Rs(1)/Rs(0.4) = 0.54)
+mq.A      = 0.4^(-mq.b);   % so that Rs/R0 = 1 exactly at 0.4 mg/L
 mq.clean  = 60;            % Rs/R0 in clean air (datasheet ~60)
 mq.tauUp  = 4;             % response time constant [s]
 mq.tauDn  = 25;            % recovery time constant [s]
@@ -46,7 +48,7 @@ adc_of_Rs = @(Rs) round(adcN * RL ./ (Rs + RL));
 % Threshold: the peak reading a strong 5 s blow at the legal limit gives,
 % minus a small margin. (The sensor never settles fully in a 5 s blow.)
 dt = 0.1;
-th_adc = peak_adc(BrAC_limit, 0.8, mq, Rs_of_C, adc_of_Rs, dt) - 10;
+th_adc = peak_adc(BrAC_limit, 0.8, mq, Rs_of_C, adc_of_Rs, dt) - 3;
 
 %% 2. Test sequence (100 ms steps)
 t = (0:dt:600)';  N = numel(t);
@@ -69,7 +71,7 @@ for k = 1:N
     Ceff = Ceff + dt/tau*(Cin(k) - Ceff);
     Rs   = Rs_of_C(Ceff) * (1 + 1.5*exp(-t(k)/mq.warm));   % cold heater: Rs drifts down to its settled value
     if t(k) < 30, Rs = Rs * (0.008 + 0.992*t(k)/30); end      % power-on dip: Rs very low at first
-    adc(k) = min(adcN, max(0, adc_of_Rs(Rs) + round(3*randn)));
+    adc(k) = min(adcN, max(0, adc_of_Rs(Rs) + round(1.5*randn)));
     % ---- Arduino loop ----
     if t(k) > 120                                       % warm-up lockout (2 min)
         if adc(k) > th_adc, above = above + dt; else, above = 0; end
@@ -80,7 +82,7 @@ for k = 1:N
 end
 
 %% 4. Detection sweep: peak ADC vs breath alcohol, for strong and weak blows
-Csweep = linspace(0.01, 0.6, 60);
+Csweep = linspace(0.01, 0.6, 119);
 peak = zeros(numel(Csweep), 2);  dil = [0.8 0.45];
 for d = 1:2
     for i = 1:numel(Csweep)
@@ -100,6 +102,15 @@ for i = 1:size(tests,1)
 end
 fprintf('Readings above threshold during warm-up (ignored): %d\n', sum(adc(t < 120) > th_adc));
 fprintf('Smallest breath level that trips the alarm: %.2f mg/L (strong blow), %.2f mg/L (weak blow)\n', minDet);
+% Sensor-to-sensor spread: same threshold, different R0 (datasheet 1-8 MOhm)
+fprintf('Same threshold on another sensor (strong blow):\n');
+for R0x = [1e6 2e6 4e6 8e6]
+    f = @(C) R0x * min(mq.clean, mq.A * max(C, 1e-6).^mq.b);
+    pk = arrayfun(@(c) peak_adc(c, 0.8, mq, f, adc_of_Rs, dt), Csweep);
+    j = find(pk > th_adc, 1);
+    if isempty(j), fprintf('  R0 = %.0f MOhm: never trips below 0.6 mg/L\n', R0x/1e6);
+    else, fprintf('  R0 = %.0f MOhm: trips at %.2f mg/L\n', R0x/1e6, Csweep(j)); end
+end
 
 %% 5. Plots
 vis = 'on'; if ~SHOW_FIGS, vis = 'off'; end
@@ -110,8 +121,8 @@ lbl = {'sober', 'over the limit', 'just over, weak blow'};
 for i = 1:size(tests,1), text(tests(i,1), 0.37, lbl{i}, 'FontSize', 8); end
 ylim([0 0.42]); ylabel('Alcohol at sensor (mg/L)'); grid on; title('Breath tests: sober, over the limit, weak blow just over the limit');
 nexttile; plot(t, adc, 'LineWidth', 1.1); hold on; yline(th_adc, 'r--', 'Threshold');
-xregion(0, 120, 'FaceColor', [0.8 0.8 0.8]); text(5, 0.9*adcN, 'heater warm-up (ignored)', 'FontSize', 8);
-ylabel('Arduino ADC'); ylim([0 adcN]); grid on;
+xregion(0, 120, 'FaceColor', [0.8 0.8 0.8]); text(5, 1.2*max(adc), 'heater warm-up (ignored)', 'FontSize', 8);
+ylabel('Arduino ADC'); ylim([0 1.3*max(adc)]); grid on;
 nexttile; stairs(t, double(alarm), 'r', 'LineWidth', 1.5); ylim([-0.1 1.3]);
 yticks([0 1]); yticklabels({'OK','ALARM / locked'}); xline(reset_t, 'k:', 'reset');
 xlabel('Time (s)'); grid on;

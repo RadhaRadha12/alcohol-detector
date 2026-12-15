@@ -13,6 +13,6 @@ An MQ-3 gas sensor's resistance falls when it smells alcohol. Read through a loa
 
 ![Test sequence](simulation/results/alcohol_test_sequence.png)
 
-Key finding: the sensor is slow, so a 5 s blow only reaches part of its final reading. A strong blow at the legal limit trips the alarm, but a weak blow is caught only above about 0.24 mg/L.
+Key findings: the sensor is slow, so a 5 s blow only reaches part of its final reading, and a weak blow is caught only above about 0.23 mg/L. The sensor's resistance also varies up to 8× between units (datasheet: 1–8 MΩ), so each detector has to be calibrated or the same threshold gives false alarms on one unit and misses on another.
 
 Details, results and how to run it: [`simulation/`](simulation/README.md)

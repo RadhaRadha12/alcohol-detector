@@ -21,14 +21,29 @@ Plain MATLAB, no toolboxes needed. Tested on MATLAB R2025b. Plots are saved to `
 
 | Test | Peak ADC | Result |
 |---|---|---|
-| Sober | ~50 | no alarm |
-| 0.40 mg/L (well over the limit) | ~770 | **alarm** |
-| 0.16 mg/L, weak blow | ~550 | missed |
+| Sober | ~4 | no alarm |
+| 0.40 mg/L (well over the limit) | ~65 | **alarm** |
+| 0.16 mg/L, weak blow | ~28 | missed |
 
-- The threshold (612 counts) is set so a strong 5 s blow at the legal limit just trips it.
-- The sensor is slow: in a 5 s blow it reaches only part of its final reading, so how hard and how close the person blows matters. A weak blow is only caught above about 0.24 mg/L.
+- With the datasheet's 200 kΩ load resistor and a typical 2 MΩ sensor, the signal is small: the legal limit gives only about 35 ADC counts (~0.17 V). The threshold (31 counts) is set so a strong 5 s blow at the limit just trips it.
+- The sensor is slow: in a 5 s blow it reaches only part of its final reading, so how hard and how close the person blows matters. A weak blow is only caught above about 0.23 mg/L.
 - Right after power-on the cold sensor reads high. The 2-minute warm-up lockout stops this from causing false alarms.
+- **Calibration matters most.** The datasheet allows R0 anywhere from 1 to 8 MΩ. With the same threshold, a 1 MΩ sensor alarms at 0.05 mg/L (false alarms), a 4 MΩ sensor only at 0.36 mg/L, and an 8 MΩ sensor never in this range. Each unit must be calibrated with a known alcohol sample.
 
 ![Test sequence](results/alcohol_test_sequence.png)
 
 ![Sensitivity](results/alcohol_sensitivity.png)
+
+## Model and equations
+
+- **Sensitivity curve:** `Rs/R0 = A·C^b` with `b = −0.67` and `A = 0.4^0.67`, so `Rs = R0` at 0.4 mg/L, which is how the datasheet defines R0. This gives `Rs(1 mg/L)/Rs(0.4 mg/L) = 0.54`, within the datasheet's limit of ≤ 0.6. Clean air is capped at `Rs/R0 = 60`.
+- **Circuit:** `Vout = Vc·RL/(Rs + RL)` with Vc = 5 V and RL = 200 kΩ (datasheet), read as `ADC = 1023·Vout/5`.
+- **Dynamics:** the gas reaching the sensor follows a first-order lag, ~4 s on the way up and ~25 s on the way down. A cold heater makes Rs read low for the first ~30 s.
+- **Breath to blood:** BAC (%) ≈ 0.21 × breath alcohol (mg/L), from the 2100:1 blood-to-breath ratio.
+
+## Limitations
+
+- No temperature or humidity effect (the datasheet shows Rs changing by about ±15 % across normal conditions).
+- The MQ-3 also reacts to other gases (benzine, hexane, LPG, CO), so it is a screening sensor, not a breathalyser.
+- The heater draws up to 750 mW, which matters if the device runs from a battery.
+- Datasheet: [Hanwei MQ-3](https://cdn.sparkfun.com/assets/6/a/1/7/b/MQ-3.pdf)
